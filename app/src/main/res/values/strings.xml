@@ -221,6 +221,8 @@
     <string name="lyrics_keep_on">播放歌词时屏幕常亮</string>
     <string name="lyrics_ai_seg">AI 分词上色</string>
     <string name="lyrics_ai_seg_summary">整首歌词发给模型分词并上色，每首只调用一次</string>
+    <string name="lyrics_ai_thinking">思考</string>
+    <string name="lyrics_ai_thinking_summary">开着模型会先思考再回答，更慢；关掉抑制思考，分词更快</string>
     <string name="lyrics_ai_mode">上色方式</string>
     <string name="lyrics_ai_mode_keyword">重点词强调色</string>
     <string name="lyrics_ai_mode_line">每行情绪色</string>

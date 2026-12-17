@@ -214,6 +214,8 @@
     <string name="lyrics_keep_on">Keep the screen on for lyrics</string>
     <string name="lyrics_ai_seg">AI segmentation &amp; colour</string>
     <string name="lyrics_ai_seg_summary">Sends each song to a model once to segment and colour it</string>
+    <string name="lyrics_ai_thinking">Thinking</string>
+    <string name="lyrics_ai_thinking_summary">When on the model reasons first and is slower; off suppresses reasoning for faster segmentation</string>
     <string name="lyrics_ai_mode">Colouring</string>
     <string name="lyrics_ai_mode_keyword">Keyword accent</string>
     <string name="lyrics_ai_mode_line">Per-line emotion colour</string>

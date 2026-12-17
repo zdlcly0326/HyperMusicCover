@@ -719,6 +719,16 @@ private fun LyricsGroup(
                                 ModuleBridge.setAiSegMode(context, it)
                             },
                         )
+                        SwitchPreference(
+                            title = stringResource(R.string.lyrics_ai_thinking),
+                            summary = stringResource(R.string.lyrics_ai_thinking_summary),
+                            checked = module.aiSegThinking,
+                            enabled = enabled,
+                            onCheckedChange = {
+                                onChange(module.copy(aiSegThinking = it))
+                                ModuleBridge.setAiSegThinking(context, it)
+                            },
+                        )
                         val providerNames = AI_PROVIDERS.map { it.first } +
                             stringResource(R.string.lyrics_ai_provider_custom)
                         AppDropdownPreference(

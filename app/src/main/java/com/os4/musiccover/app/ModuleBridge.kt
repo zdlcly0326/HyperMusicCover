@@ -174,6 +174,7 @@ object ModuleBridge {
         val aiSegUrl: String = SettingSpec.AI_SEG_URL.defString,
         val aiSegKey: String = SettingSpec.AI_SEG_KEY.defString,
         val aiSegModel: String = SettingSpec.AI_SEG_MODEL.defString,
+        val aiSegThinking: Boolean = SettingSpec.AI_SEG_THINKING.defBool,
         /**
          * A session has actually carried its own lyric since SystemUI started.
          *
@@ -647,6 +648,11 @@ object ModuleBridge {
     fun setAiSegKey(context: Context, key: String) =
         setting(context, SettingSpec.AI_SEG_KEY, key) {
             send(context, "aisegkey") { putExtra("v", key) }
+        }
+
+    fun setAiSegThinking(context: Context, on: Boolean) =
+        setting(context, SettingSpec.AI_SEG_THINKING, on) {
+            send(context, "aisegthinking") { putExtra("on", on) }
         }
 
     fun setAiSegModel(context: Context, model: String) =
@@ -1225,6 +1231,7 @@ object ModuleBridge {
             aiSegUrl = b.getString(SettingSpec.AI_SEG_URL.key) ?: SettingSpec.AI_SEG_URL.defString,
             aiSegKey = b.getString(SettingSpec.AI_SEG_KEY.key) ?: SettingSpec.AI_SEG_KEY.defString,
             aiSegModel = b.getString(SettingSpec.AI_SEG_MODEL.key) ?: SettingSpec.AI_SEG_MODEL.defString,
+            aiSegThinking = b.bool(SettingSpec.AI_SEG_THINKING),
             sessionLyric = b.getBoolean("sessionlyric", false),
             lyricSource = b.getString("lyricsrc") ?: "none",
             lyriconInstalled = b.getBoolean("lyricon", false),

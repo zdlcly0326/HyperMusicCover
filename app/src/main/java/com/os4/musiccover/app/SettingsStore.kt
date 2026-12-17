@@ -251,6 +251,7 @@ object SettingsStore {
                 ?: state.lyricAppearance,
             aiSeg = p.getBoolean(SettingSpec.AI_SEG.key, state.aiSeg),
             aiSegMode = p.getInt(SettingSpec.AI_SEG_MODE.key, state.aiSegMode),
+            aiSegThinking = p.getBoolean(SettingSpec.AI_SEG_THINKING.key, state.aiSegThinking),
             aiSegUrl = p.getString(SettingSpec.AI_SEG_URL.key, state.aiSegUrl)
                 ?: state.aiSegUrl,
             aiSegKey = p.getString(SettingSpec.AI_SEG_KEY.key, state.aiSegKey)

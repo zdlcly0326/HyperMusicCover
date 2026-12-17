@@ -1169,6 +1169,11 @@ public final class Settings {
             .file("aisegkey", () -> Settings.AI_SEG_KEY.get(),
                     v -> Settings.AI_SEG_KEY.set(v));
 
+    /** Thinking switch. Off when absent (default, as before): turning it on allows reasoning. */
+    public static final Bool AI_SEG_THINKING = new Bool(SettingSpec.AI_SEG_THINKING)
+            .op("aisegthinking", "on", Absent.IGNORE).absent(false)
+            .file("aisegthinking");
+
     /** The model name to ask. */
     public static final Ref<String> AI_SEG_MODEL =
             new Ref<String>(SettingSpec.AI_SEG_MODEL, "")

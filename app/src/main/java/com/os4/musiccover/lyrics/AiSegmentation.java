@@ -396,10 +396,14 @@ final class AiSegmentation {
                 ? new String[0]
                 : new String[]{"Authorization", "Bearer " + key};
 
-        // Rung 0: OpenAI's spelling. Rung 1: vLLM/SGLang chat-template kwargs (Qwen3).
-        // Rung 2: nothing - a model with no reasoning to disable, and no response_format
-        // either, for the endpoints that reject that too.
-        for (int rung = 0; rung < 3; rung++) {
+        // Thinking switch on: no suppression, one plain request.
+        // Off (default, as before): walk the suppression ladder - rung 0 Bailian/Qwen top-level
+        // enable_thinking, rung 1 OpenAI's reasoning_effort, rung 2 vLLM/SGLang
+        // chat-template kwargs, rung 3 nothing (and no response_format either,
+        // for endpoints that reject that too).
+        boolean thinking = Settings.AI_SEG_THINKING.on();
+        int rungs = thinking ? 1 : 4;
+        for (int rung = 0; rung < rungs; rung++) {
             JSONObject body = new JSONObject();
             body.put("model", model);
             body.put("temperature", 0);
@@ -408,17 +412,18 @@ final class AiSegmentation {
             messages.put(new JSONObject().put("role", "system").put("content", SYSTEM_PROMPT));
             messages.put(new JSONObject().put("role", "user").put("content", userPrompt(lines)));
             body.put("messages", messages);
-            if (rung < 2) {
+            if (thinking || rung < 3) {
                 body.put("response_format", new JSONObject().put("type", "json_object"));
             }
-            if (rung == 0) body.put("reasoning_effort", "none");
-            if (rung == 1) {
+            if (!thinking && rung == 0) body.put("enable_thinking", false);
+            if (!thinking && rung == 1) body.put("reasoning_effort", "none");
+            if (!thinking && rung == 2) {
                 body.put("chat_template_kwargs",
                         new JSONObject().put("enable_thinking", false));
             }
             Http.Raw reply = Http.postJson(url, "MCLyricAI", body.toString(),
                     10000, 60000, headers);
-            if (reply.code == 400 && rung < 2) continue;
+            if (reply.code == 400 && rung < rungs - 1) continue;
             if (!reply.ok()) return null;
             return contentOf(reply.text());
         }

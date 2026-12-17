@@ -150,6 +150,10 @@ public final class LockLyrics {
             aiSettingsChanged();
             return true;
         });
+        Settings.AI_SEG_THINKING.apply((c, v) -> {
+            Settings.AI_SEG_THINKING.set(v);
+            return true;
+        });
         Settings.AI_SEG_MODEL.apply((c, v) -> {
             Settings.AI_SEG_MODEL.set(v == null ? "" : v);
             aiSettingsChanged();

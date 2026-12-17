@@ -165,6 +165,8 @@ public final class SettingSpec {
     public static final SettingSpec AI_SEG_KEY = text("aisegkey", "");
     /** The model name to ask. */
     public static final SettingSpec AI_SEG_MODEL = text("aisegmodel", "");
+    /** Thinking switch: off by default - requests already suppressed reasoning; on allows it. */
+    public static final SettingSpec AI_SEG_THINKING = bool("aisegthinking", false);
 
     // ---------------------------------------------------------------- the remote preferences
 
