@@ -128,6 +128,9 @@ final class ProbeReceiver extends ProbeGuard.Receiver {
             if (on && mc == null) mc = Main.pickController(c);
             Main.sTrackKey = on ? Main.trackKey(mc) : "";
             Main.setCoverEnabled(on, i.getBooleanExtra("anim", true), false);
+        } else if ("aisegclear".equals(op)) {
+            // AI 分词's 清除缓存 (fork addition): not a setting, a command.
+            LockLyrics.clearAiCache();
         } else if ("lyricmaxlines".equals(op)) {
             // For the session only: not a setting, see LyricFocus.DEFAULT_LIMIT.
             if (LockLyrics.setMaxLines(i.getIntExtra("v", LockLyrics.sMaxLines))) {

@@ -219,6 +219,34 @@
     <string name="lyrics_hdr">HDR 高光歌词</string>
     <string name="lyrics_hdr_unsupported">此屏幕不支持 HDR</string>
     <string name="lyrics_keep_on">播放歌词时屏幕常亮</string>
+    <string name="lyrics_ai_seg">AI 分词上色</string>
+    <string name="lyrics_ai_seg_summary">整首歌词发给模型分词并上色，每首只调用一次</string>
+    <string name="lyrics_ai_mode">上色方式</string>
+    <string name="lyrics_ai_mode_keyword">重点词强调色</string>
+    <string name="lyrics_ai_mode_line">每行情绪色</string>
+    <string name="lyrics_ai_mode_palette">整首 AI 配色</string>
+    <string name="lyrics_ai_mode_off">关闭上色（只补逐字时间）</string>
+    <string name="lyrics_ai_url">接口地址（OpenAI 兼容）</string>
+    <string name="lyrics_ai_key">API Key</string>
+    <string name="lyrics_ai_model">模型名</string>
+    <string name="lyrics_ai_unset">未设置</string>
+    <string name="lyrics_ai_clear">清除 AI 缓存</string>
+    <string name="lyrics_ai_clear_summary">删掉已缓存的分词上色结果，当前歌曲会重新调用</string>
+    <string name="lyrics_ai_save">保存</string>
+    <string name="lyrics_ai_provider">供应商</string>
+    <string name="lyrics_ai_provider_custom">自定义</string>
+    <string name="lyrics_ai_fetch_models">获取模型</string>
+    <string name="lyrics_ai_fetch_models_summary">从接口拉取模型列表选择，不用手打</string>
+    <string name="lyrics_ai_fetching">正在获取…</string>
+    <string name="lyrics_ai_fetch_failed">获取失败，请检查接口地址和 API Key</string>
+    <string name="lyrics_ai_fetch_empty">没拉到模型</string>
+    <string name="lyrics_ai_need_url">先填接口地址</string>
+    <string name="lyrics_ai_test">测试连接</string>
+    <string name="lyrics_ai_test_summary">用当前地址、Key 和模型发一条最小请求</string>
+    <string name="lyrics_ai_testing">正在测试…</string>
+    <string name="lyrics_ai_test_ok">连接成功 · %1$s</string>
+    <string name="lyrics_ai_test_failed">连接失败 · %1$s</string>
+    <string name="lyrics_ai_need_url_model">先填接口地址和模型名</string>
     <string name="hide_fingerprint">隐藏锁屏指纹图标</string>
     <!-- Sinking is the notification staying where the system put it. The module's own word for
          the other direction is avoidance - it is the OEM's, and it is what the hook overrides -

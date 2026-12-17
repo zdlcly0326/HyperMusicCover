@@ -523,6 +523,8 @@ public final class Settings {
         private Apply<T> effect;
         private Params<T> params;
         private java.util.function.BiPredicate<T, T> same = (a, b) -> a == b;
+        /** A credential: describe() must never print it, the settings log prints describe(). */
+        private boolean secret;
 
         Ref(SettingSpec spec, T initial) {
             super(spec);
@@ -551,6 +553,12 @@ public final class Settings {
         /** Whether two values are the same; identity unless the value object says otherwise. */
         Ref<T> sameAs(java.util.function.BiPredicate<T, T> same) {
             this.same = same;
+            return this;
+        }
+
+        /** Marks the value a credential, so the settings log never carries it. */
+        Ref<T> secret() {
+            this.secret = true;
             return this;
         }
 
@@ -584,6 +592,10 @@ public final class Settings {
 
         @Override
         String describe() {
+            if (secret) {
+                T v = get();
+                return v == null || String.valueOf(v).isEmpty() ? "unset" : "set";
+            }
             return String.valueOf(get());
         }
     }
@@ -1119,6 +1131,53 @@ public final class Settings {
             .answer(out -> out.putString(SettingSpec.LYRIC_APPEARANCE.key,
                     Settings.LYRIC_APPEARANCE.get().toJson()));
 
+    // AI 分词 (fork addition): segmentation, keyword/line/palette colouring of the lock
+    // screen lyrics, asked of a user-configured OpenAI-compatible endpoint. The effects
+    // are LockLyrics', registered in its bindSettings like the other lyric settings.
+
+    /** The master switch. Off by default: nothing is sent anywhere until it is on. */
+    public static final Bool AI_SEG = new Bool(SettingSpec.AI_SEG)
+            .op("aiseg", "on", Absent.TOGGLE)
+            .file("aiseg");
+
+    /** 0 keyword accent, 1 per-line emotion colour, 2 whole-song palette, 3 no colouring. */
+    public static final Int AI_SEG_MODE = new Int(SettingSpec.AI_SEG_MODE)
+            .op("aisegmode", "v", Absent.KEEP).save(Save.SOON)
+            .clamp(v -> v < 0 ? 0 : Math.min(v, 3))
+            .file("aisegmode");
+
+    /** The endpoint's base URL. One line; a URL carries no newline to confuse the reader. */
+    public static final Ref<String> AI_SEG_URL =
+            new Ref<String>(SettingSpec.AI_SEG_URL, "")
+            .op("aisegurl", "v", Absent.IGNORE).save(Save.SOON)
+            .params(i -> i.hasExtra("v") ? i.getStringExtra("v") : null)
+            .sameAs((a, b) -> a == null ? b == null : a.equals(b))
+            .file("aisegurl", () -> Settings.AI_SEG_URL.get(),
+                    v -> Settings.AI_SEG_URL.set(v));
+
+    /**
+     * The endpoint's API key. Stored like the other settings (the app's group, and the
+     * state file as its downgrade copy) and answered to the app so its page can show it,
+     * but secret(): the settings log prints describe() on every change.
+     */
+    public static final Ref<String> AI_SEG_KEY =
+            new Ref<String>(SettingSpec.AI_SEG_KEY, "")
+            .op("aisegkey", "v", Absent.IGNORE).save(Save.SOON)
+            .params(i -> i.hasExtra("v") ? i.getStringExtra("v") : null)
+            .sameAs((a, b) -> a == null ? b == null : a.equals(b))
+            .secret()
+            .file("aisegkey", () -> Settings.AI_SEG_KEY.get(),
+                    v -> Settings.AI_SEG_KEY.set(v));
+
+    /** The model name to ask. */
+    public static final Ref<String> AI_SEG_MODEL =
+            new Ref<String>(SettingSpec.AI_SEG_MODEL, "")
+            .op("aisegmodel", "v", Absent.IGNORE).save(Save.SOON)
+            .params(i -> i.hasExtra("v") ? i.getStringExtra("v") : null)
+            .sameAs((a, b) -> a == null ? b == null : a.equals(b))
+            .file("aisegmodel", () -> Settings.AI_SEG_MODEL.get(),
+                    v -> Settings.AI_SEG_MODEL.set(v));
+
     // The islands.
 
     /**
@@ -1284,6 +1343,12 @@ public final class Settings {
         if (e instanceof Bool) return ((Bool) e).change(e.spec.defBool);
         if (e instanceof Int) return ((Int) e).change(e.spec.defInt);
         if (e instanceof Real) return ((Real) e).change(e.spec.defFloat);
+        // The plain-text entries (the AI endpoint's URL, key and model).
+        if (e instanceof Ref) {
+            @SuppressWarnings("unchecked")
+            Ref<String> text = (Ref<String>) e;
+            return text.change(e.spec.defString == null ? "" : e.spec.defString);
+        }
         return null;
     }
 

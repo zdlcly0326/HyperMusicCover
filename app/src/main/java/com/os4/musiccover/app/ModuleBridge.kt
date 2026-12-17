@@ -168,6 +168,12 @@ object ModuleBridge {
         val lyricTransSizeSp: Float = SettingSpec.LYRIC_TRANS_SIZE.defFloat,
         /** Colours and opacity of the lead and the backing vocal, as LyricAppearance's JSON. */
         val lyricAppearance: String = SettingSpec.LYRIC_APPEARANCE.defString,
+        /** AI 分词 (fork addition): the switch, colouring mode, endpoint, key and model. */
+        val aiSeg: Boolean = SettingSpec.AI_SEG.defBool,
+        val aiSegMode: Int = SettingSpec.AI_SEG_MODE.defInt,
+        val aiSegUrl: String = SettingSpec.AI_SEG_URL.defString,
+        val aiSegKey: String = SettingSpec.AI_SEG_KEY.defString,
+        val aiSegModel: String = SettingSpec.AI_SEG_MODEL.defString,
         /**
          * A session has actually carried its own lyric since SystemUI started.
          *
@@ -620,6 +626,36 @@ object ModuleBridge {
         setting(context, SettingSpec.LYRIC_APPEARANCE, json) {
             send(context, "lyricappearance") { putExtra("json", json) }
         }
+
+    // AI 分词 (fork addition). The key rides the same setting channel as every other
+    // value; nothing here logs it.
+    fun setAiSeg(context: Context, on: Boolean) =
+        setting(context, SettingSpec.AI_SEG, on) {
+            send(context, "aiseg") { putExtra("on", on) }
+        }
+
+    fun setAiSegMode(context: Context, mode: Int) =
+        setting(context, SettingSpec.AI_SEG_MODE, mode) {
+            send(context, "aisegmode") { putExtra("v", mode) }
+        }
+
+    fun setAiSegUrl(context: Context, url: String) =
+        setting(context, SettingSpec.AI_SEG_URL, url) {
+            send(context, "aisegurl") { putExtra("v", url) }
+        }
+
+    fun setAiSegKey(context: Context, key: String) =
+        setting(context, SettingSpec.AI_SEG_KEY, key) {
+            send(context, "aisegkey") { putExtra("v", key) }
+        }
+
+    fun setAiSegModel(context: Context, model: String) =
+        setting(context, SettingSpec.AI_SEG_MODEL, model) {
+            send(context, "aisegmodel") { putExtra("v", model) }
+        }
+
+    /** 清除缓存: a command, not a setting - the module drops its cached answers. */
+    fun clearAiSegCache(context: Context) = send(context, "aisegclear")
 
     /**
      * One of the values the lyric band and its type are made of. "size", "bgsize" and "transsize"
@@ -1184,6 +1220,11 @@ object ModuleBridge {
             lyricBgSizeSp = b.real(SettingSpec.LYRIC_BG_SIZE),
             lyricTransSizeSp = b.real(SettingSpec.LYRIC_TRANS_SIZE),
             lyricAppearance = b.getString(SettingSpec.LYRIC_APPEARANCE.key) ?: SettingSpec.LYRIC_APPEARANCE.defString,
+            aiSeg = b.bool(SettingSpec.AI_SEG),
+            aiSegMode = b.int(SettingSpec.AI_SEG_MODE),
+            aiSegUrl = b.getString(SettingSpec.AI_SEG_URL.key) ?: SettingSpec.AI_SEG_URL.defString,
+            aiSegKey = b.getString(SettingSpec.AI_SEG_KEY.key) ?: SettingSpec.AI_SEG_KEY.defString,
+            aiSegModel = b.getString(SettingSpec.AI_SEG_MODEL.key) ?: SettingSpec.AI_SEG_MODEL.defString,
             sessionLyric = b.getBoolean("sessionlyric", false),
             lyricSource = b.getString("lyricsrc") ?: "none",
             lyriconInstalled = b.getBoolean("lyricon", false),

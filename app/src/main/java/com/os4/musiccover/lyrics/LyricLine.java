@@ -29,6 +29,22 @@ public final class LyricLine {
     final int[] sylEnd;
     final int[] charEnd;
 
+    /**
+     * The AI segmentation's colouring data (fork addition, AiSegmentation), hung on a copy
+     * of the line - the parsed original in the cache is never touched, so switching the
+     * feature off puts the original back exactly. Null/0 when the model had nothing usable
+     * for this line. aiSegEnds are the segments' character ends in text, aiKeyword marks
+     * the emotionally heaviest segments, aiColor is the line's emotion colour and
+     * aiPrimary/aiAccent the whole song's palette, all ARGB.
+     */
+    int[] aiSegEnds;
+    boolean[] aiKeyword;
+    /** Per segment: that keyword's own colour, 0 = fall back to aiAccent. */
+    int[] aiKeywordColor;
+    int aiColor;
+    int aiPrimary;
+    int aiAccent;
+
     private static final LyricLine[] NONE = new LyricLine[0];
 
     /**

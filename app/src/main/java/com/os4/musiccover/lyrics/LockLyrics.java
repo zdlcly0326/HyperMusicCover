@@ -58,6 +58,15 @@ public final class LockLyrics {
 
     private static String sKey = "";
     private static List<LyricLine> sLines = Collections.emptyList();
+    /**
+     * The AI segmentation's raw lines (fork addition): the last settled lines before any
+     * AI decoration, and the song they belong to. Decoration always starts from these, so
+     * switching the feature or its colouring mode never compounds, and off restores the
+     * original exactly.
+     */
+    private static List<LyricLine> sRawLines = Collections.emptyList();
+    private static String sRawKey = "";
+    private static String sRawHash;
     private static int sVersion;
     /** Bumped per lookup, so an answer overtaken by the next song is dropped. */
     private static int sGen;
@@ -112,6 +121,61 @@ public final class LockLyrics {
         Settings.LYRIC_HDR.then(REFRESH);
         Settings.LYRIC_TRANS.then(REFRESH);
         Settings.LYRIC_ROMA.then(REFRESH);
+        // AI 分词 (fork addition). The value is set here, as the other lyric effects do,
+        // and the current song is re-decorated or asked about on the main thread.
+        Settings.AI_SEG.apply((c, v) -> {
+            Settings.AI_SEG.set(v);
+            aiSettingsChanged();
+            return true;
+        });
+        Settings.AI_SEG_MODE.apply((c, v) -> {
+            // Already clamped by the table, from the op and from the app's write alike.
+            Settings.AI_SEG_MODE.set(v);
+            // The view reads the mode as it draws, so this is instant; only the blurred
+            // pictures have the old mode baked in.
+            Main.main().post(() -> {
+                LyricView view = sView;
+                if (view != null) view.aiColoursChanged();
+                refresh();
+            });
+            return true;
+        });
+        Settings.AI_SEG_URL.apply((c, v) -> {
+            Settings.AI_SEG_URL.set(v == null ? "" : v);
+            aiSettingsChanged();
+            return true;
+        });
+        Settings.AI_SEG_KEY.apply((c, v) -> {
+            Settings.AI_SEG_KEY.set(v == null ? "" : v);
+            aiSettingsChanged();
+            return true;
+        });
+        Settings.AI_SEG_MODEL.apply((c, v) -> {
+            Settings.AI_SEG_MODEL.set(v == null ? "" : v);
+            aiSettingsChanged();
+            return true;
+        });
+    }
+
+    /**
+     * The AI settings changed: put the current song up again under them - decorated from
+     * cache at once, asked about if it never was, or back to the raw lines when the
+     * feature went off or lost its configuration.
+     */
+    static void aiSettingsChanged() {
+        Main.main().post(() -> {
+            if (sDemo || sRawLines.isEmpty() || !sRawKey.equals(sKey)) {
+                refresh();
+                return;
+            }
+            putLines(sRawLines, "ai settings");
+        });
+    }
+
+    /** The settings page's 清除缓存: every cached answer goes, the current song re-asks. */
+    public static void clearAiCache() {
+        AiSegmentation.clearCache();
+        aiSettingsChanged();
     }
 
     /**
@@ -1678,6 +1742,50 @@ public final class LockLyrics {
     // ------------------------------------------------------------------ internals
 
     private static void setLines(List<LyricLine> lines, String why) {
+        List<LyricLine> raw = lines == null ? Collections.<LyricLine>emptyList() : lines;
+        if (!raw.isEmpty() && !sDemo) {
+            // The one funnel every settled answer passes - lookup, cache hit, re-read -
+            // so the AI decoration hangs here and covers them all.
+            sRawLines = raw;
+            sRawKey = sKey;
+            sRawHash = AiSegmentation.hashOf(sKey, raw);
+            putLines(raw, why);
+            return;
+        }
+        sRawLines = Collections.emptyList();
+        sRawKey = "";
+        sRawHash = null;
+        showLines(raw, why);
+    }
+
+    /**
+     * Puts raw lines up, decorated with the AI answer when there is one: from the cache
+     * at once, or raw now and decorated when the model answers - if this is still the
+     * song on screen by then. Any failure leaves the raw lines standing.
+     */
+    private static void putLines(final List<LyricLine> raw, String why) {
+        if (!AiSegmentation.configured() || sRawHash == null) {
+            showLines(raw, why);
+            return;
+        }
+        AiSegmentation.Result cached = AiSegmentation.cached(sRawHash);
+        if (cached != null) {
+            showLines(AiSegmentation.decorate(raw, cached), why + " ai");
+            return;
+        }
+        showLines(raw, why);
+        final String key = sKey;
+        final String hash = sRawHash;
+        AiSegmentation.maybe(hash, raw, result -> {
+            if (result == null || !key.equals(sKey) || !hash.equals(sRawHash)
+                    || sDemo || !AiSegmentation.configured()) {
+                return;
+            }
+            showLines(AiSegmentation.decorate(raw, result), "ai");
+        });
+    }
+
+    private static void showLines(List<LyricLine> lines, String why) {
         sLines = lines == null ? Collections.<LyricLine>emptyList() : lines;
         // Only a settled answer: the empty set a track change puts up while it looks is not one.
         if (!sLoading) sHadLyrics = !sLines.isEmpty();

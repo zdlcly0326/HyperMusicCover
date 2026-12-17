@@ -285,6 +285,14 @@ final class SettingsPrefs {
         if (e instanceof Settings.Real) {
             return ((Settings.Real) e).change(p.getFloat(s.key, s.defFloat));
         }
+        // The plain-text entries (the AI endpoint's URL, key and model); the value-object
+        // Refs are the special cases above.
+        if (e instanceof Settings.Ref) {
+            @SuppressWarnings("unchecked")
+            Settings.Ref<String> text = (Settings.Ref<String>) e;
+            String v = p.getString(s.key, s.defString);
+            return text.change(v == null ? "" : v);
+        }
         return null;
     }
 

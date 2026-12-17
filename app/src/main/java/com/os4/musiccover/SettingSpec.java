@@ -150,6 +150,22 @@ public final class SettingSpec {
     /** Colours and opacity of the lead and the backing vocal, as LyricAppearance's JSON. */
     public static final SettingSpec LYRIC_APPEARANCE = text("lyricappearance", "");
 
+    // ---------------------------------------------------------------- AI 分词 (fork addition)
+
+    /** AI word segmentation + colouring of the lock screen lyrics. Off until configured. */
+    public static final SettingSpec AI_SEG = bool("aiseg", false);
+    /**
+     * How the AI result colours the words: 0 keyword accent, 1 per-line emotion colour,
+     * 2 whole-song palette, 3 no colouring (segmentation timing only).
+     */
+    public static final SettingSpec AI_SEG_MODE = integer("aisegmode", 0, 0, 3);
+    /** OpenAI-compatible base URL, e.g. https://api.deepseek.com/v1. */
+    public static final SettingSpec AI_SEG_URL = text("aisegurl", "");
+    /** The API key for that endpoint. Kept locally only; never logged. */
+    public static final SettingSpec AI_SEG_KEY = text("aisegkey", "");
+    /** The model name to ask. */
+    public static final SettingSpec AI_SEG_MODEL = text("aisegmodel", "");
+
     // ---------------------------------------------------------------- the remote preferences
 
     /**

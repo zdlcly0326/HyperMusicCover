@@ -249,6 +249,14 @@ object SettingsStore {
             lyricTransWeight = p.getInt(SettingSpec.LYRIC_TRANS_WEIGHT.key, state.lyricTransWeight),
             lyricAppearance = p.getString(SettingSpec.LYRIC_APPEARANCE.key, state.lyricAppearance)
                 ?: state.lyricAppearance,
+            aiSeg = p.getBoolean(SettingSpec.AI_SEG.key, state.aiSeg),
+            aiSegMode = p.getInt(SettingSpec.AI_SEG_MODE.key, state.aiSegMode),
+            aiSegUrl = p.getString(SettingSpec.AI_SEG_URL.key, state.aiSegUrl)
+                ?: state.aiSegUrl,
+            aiSegKey = p.getString(SettingSpec.AI_SEG_KEY.key, state.aiSegKey)
+                ?: state.aiSegKey,
+            aiSegModel = p.getString(SettingSpec.AI_SEG_MODEL.key, state.aiSegModel)
+                ?: state.aiSegModel,
             fpAvoid = p.getInt(SettingSpec.FP_AVOID.key, state.fpAvoid),
             transit = p.getBoolean(SettingSpec.TRANSIT.key, state.transit),
             pickup = p.getBoolean(SettingSpec.PICKUP.key, state.pickup),

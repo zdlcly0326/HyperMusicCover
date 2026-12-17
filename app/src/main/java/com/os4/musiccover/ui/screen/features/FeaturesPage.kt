@@ -3,17 +3,27 @@ import com.os4.musiccover.ui.util.nextCard
 import com.os4.musiccover.ui.util.AppCard
 import com.os4.musiccover.ui.util.firstCard
 import com.os4.musiccover.ui.util.FoldUnder
+import android.widget.Toast
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -29,13 +39,19 @@ import com.os4.musiccover.R
 import com.os4.musiccover.app.SettingsStore
 import com.os4.musiccover.ui.component.SettingsNotices
 import com.os4.musiccover.ui.util.PageScaffold
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
 import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.BasicComponentDefaults
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Slider
 import top.yukonga.miuix.kmp.basic.SliderDefaults
+import top.yukonga.miuix.kmp.basic.TextField
 import com.os4.musiccover.ui.util.AppTabRow
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.preference.SwitchPreference
@@ -385,6 +401,145 @@ private fun ClockGroup(
     }
 }
 
+
+/** AI 分词供应商预设 (fork addition): name to OpenAI-compatible base URL. */
+private val AI_PROVIDERS = listOf(
+    "阿里云百炼" to "https://dashscope.aliyuncs.com/compatible-mode/v1",
+    "DeepSeek 官方" to "https://api.deepseek.com",
+    "智谱" to "https://open.bigmodel.cn/api/paas/v4",
+    "硅基流动" to "https://api.siliconflow.cn/v1",
+)
+
+/** Which preset a saved endpoint belongs to, or the custom slot (last) when none match. */
+private fun aiProviderIndex(url: String): Int {
+    val u = url.trim().trimEnd('/')
+    val i = AI_PROVIDERS.indexOfFirst { (_, base) ->
+        u == base || u == "$base/v1" && base == "https://api.deepseek.com"
+    }
+    return if (i >= 0) i else AI_PROVIDERS.size
+}
+
+/**
+ * GET {base}/models with the saved key, ids sorted. Null on any failure - a wrong
+ * address, a rejected key, an answer that is not a model list - so the caller only
+ * has to say it failed. The key travels in the header and is never logged.
+ */
+private fun fetchAiModels(url: String, key: String): List<String>? {
+    var base = url.trim().trimEnd('/')
+    if (base.endsWith("/chat/completions")) base = base.removeSuffix("/chat/completions")
+    val target = if (base.endsWith("/models")) base else "$base/models"
+    var conn: HttpURLConnection? = null
+    return try {
+        conn = (URL(target).openConnection() as HttpURLConnection).apply {
+            connectTimeout = 10_000
+            readTimeout = 20_000
+            setRequestProperty("User-Agent", "HyperMusicCover")
+            if (key.isNotBlank()) setRequestProperty("Authorization", "Bearer $key")
+        }
+        if (conn.responseCode != 200) return null
+        val body = conn.inputStream.bufferedReader().use { it.readText() }
+        val data = JSONObject(body).optJSONArray("data") ?: return null
+        val ids = ArrayList<String>()
+        for (i in 0 until data.length()) {
+            val item = data.optJSONObject(i)
+            val id = item?.optString("id")?.takeIf { it.isNotBlank() }
+                ?: data.optString(i).takeIf { it.isNotBlank() }
+            if (id != null) ids.add(id)
+        }
+        ids.distinct().sorted()
+    } catch (_: Throwable) {
+        null
+    } finally {
+        conn?.disconnect()
+    }
+}
+
+
+/**
+ * One minimal chat request against the saved endpoint, key and model, so the answer
+ * covers all three at once. Returns success plus what to show: the round trip when it
+ * worked, the HTTP status (or that nothing answered) when it did not.
+ */
+private fun testAiConnection(url: String, key: String, model: String): Pair<Boolean, String> {
+    var base = url.trim().trimEnd('/')
+    val target = if (base.endsWith("/chat/completions")) base else "$base/chat/completions"
+    val started = System.currentTimeMillis()
+    var conn: HttpURLConnection? = null
+    return try {
+        conn = (URL(target).openConnection() as HttpURLConnection).apply {
+            connectTimeout = 10_000
+            readTimeout = 30_000
+            requestMethod = "POST"
+            doOutput = true
+            setRequestProperty("User-Agent", "HyperMusicCover")
+            setRequestProperty("Content-Type", "application/json")
+            if (key.isNotBlank()) setRequestProperty("Authorization", "Bearer $key")
+        }
+        val body = JSONObject()
+            .put("model", model)
+            .put("max_tokens", 16)
+            .put(
+                "messages",
+                org.json.JSONArray().put(
+                    JSONObject().put("role", "user").put("content", "hi"),
+                ),
+            )
+            .toString()
+        conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+        val code = conn.responseCode
+        val ms = System.currentTimeMillis() - started
+        if (code == 200) true to "${ms}ms" else false to "HTTP $code · ${ms}ms"
+    } catch (_: Throwable) {
+        false to "${System.currentTimeMillis() - started}ms"
+    } finally {
+        conn?.disconnect()
+    }
+}
+
+/**
+ * One AI 分词 text setting's editor: the value as it stands, trimmed on save. The same
+ * dialog shape as the fingerprint page's URL editor.
+ */
+@Composable
+private fun AiSegTextDialog(
+    show: Boolean,
+    title: String,
+    hint: String,
+    initial: String,
+    onDismiss: () -> Unit,
+    onSave: (String) -> Unit,
+) {
+    var value by remember(show, initial) { mutableStateOf(initial) }
+    AppDialog(show = show, title = title, onDismissRequest = onDismiss) {
+        val dismiss = LocalDismissState.current
+        Column {
+            TextField(
+                value = value,
+                onValueChange = { value = it },
+                label = hint,
+                useLabelAsPlaceholder = true,
+                modifier = Modifier.padding(bottom = 16.dp),
+            )
+            Row(horizontalArrangement = Arrangement.SpaceBetween) {
+                AppDialogButton(
+                    modifier = Modifier.weight(1f),
+                    text = stringResource(R.string.update_cancel),
+                    onClick = { dismiss?.invoke() },
+                )
+                Spacer(Modifier.width(20.dp))
+                AppDialogButton(
+                    modifier = Modifier.weight(1f),
+                    text = stringResource(R.string.lyrics_ai_save),
+                    onClick = {
+                        onSave(value.trim())
+                        dismiss?.invoke()
+                    },
+                )
+            }
+        }
+    }
+}
+
 @Composable
 private fun LyricsGroup(
     enabled: Boolean,
@@ -431,6 +586,16 @@ private fun LyricsGroup(
     // Said twice, because once was not enough. The row standing at the top of the group is
     // always there; this is the interruption, and it is only worth interrupting for the one
     // state that asks for something to be done.
+    // Which AI 分词 text field's dialog is open: "url", "key", "model", or none.
+    var aiEditField by remember { mutableStateOf<String?>(null) }
+    // Provider preset picked by hand; null means derive it from the saved endpoint, so
+    // an address filled in before presets existed still shows its own provider.
+    var aiProviderOverride by remember { mutableStateOf<Int?>(null) }
+    var aiFetching by remember { mutableStateOf(false) }
+    var aiModels by remember { mutableStateOf<List<String>?>(null) }
+    var aiTesting by remember { mutableStateOf(false) }
+    var aiTestResult by remember { mutableStateOf<String?>(null) }
+    val aiScope = rememberCoroutineScope()
     var showNotice by remember { mutableStateOf(false) }
     var countdown by remember { mutableIntStateOf(PROVIDER_NOTICE_SECONDS) }
     LaunchedEffect(missingModule, module.alive) {
@@ -523,6 +688,230 @@ private fun LyricsGroup(
                         ModuleBridge.setLyricsKeepOn(context, it)
                     },
                 )
+                // AI 分词 (fork addition): one model call per song segments the lines,
+                // marks the heaviest words and colours them; the mode below picks how
+                // that one cached answer is drawn, so switching never re-asks.
+                SwitchPreference(
+                    title = stringResource(R.string.lyrics_ai_seg),
+                    summary = stringResource(R.string.lyrics_ai_seg_summary),
+                    checked = module.aiSeg,
+                    enabled = enabled,
+                    onCheckedChange = {
+                        onChange(module.copy(aiSeg = it))
+                        ModuleBridge.setAiSeg(context, it)
+                    },
+                )
+                FoldUnder(module.aiSeg, settled = module.alive) {
+                    Column {
+                        val modes = listOf(
+                            stringResource(R.string.lyrics_ai_mode_keyword),
+                            stringResource(R.string.lyrics_ai_mode_line),
+                            stringResource(R.string.lyrics_ai_mode_palette),
+                            stringResource(R.string.lyrics_ai_mode_off),
+                        )
+                        AppDropdownPreference(
+                            title = stringResource(R.string.lyrics_ai_mode),
+                            items = modes,
+                            selectedIndex = module.aiSegMode.coerceIn(0, modes.lastIndex),
+                            enabled = enabled,
+                            onSelectedIndexChange = {
+                                onChange(module.copy(aiSegMode = it))
+                                ModuleBridge.setAiSegMode(context, it)
+                            },
+                        )
+                        val providerNames = AI_PROVIDERS.map { it.first } +
+                            stringResource(R.string.lyrics_ai_provider_custom)
+                        AppDropdownPreference(
+                            title = stringResource(R.string.lyrics_ai_provider),
+                            items = providerNames,
+                            selectedIndex = aiProviderOverride
+                                ?: aiProviderIndex(module.aiSegUrl),
+                            enabled = enabled,
+                            onSelectedIndexChange = { picked ->
+                                aiProviderOverride = picked
+                                // A preset fills the endpoint in; custom leaves whatever
+                                // address stands for the row below to edit by hand.
+                                if (picked < AI_PROVIDERS.size) {
+                                    val base = AI_PROVIDERS[picked].second
+                                    onChange(module.copy(aiSegUrl = base))
+                                    ModuleBridge.setAiSegUrl(context, base)
+                                }
+                            },
+                        )
+                        ArrowPreference(
+                            title = stringResource(R.string.lyrics_ai_url),
+                            summary = module.aiSegUrl.ifBlank {
+                                stringResource(R.string.lyrics_ai_unset)
+                            },
+                            enabled = enabled,
+                            onClick = { aiEditField = "url" },
+                        )
+                        ArrowPreference(
+                            title = stringResource(R.string.lyrics_ai_key),
+                            summary = if (module.aiSegKey.isBlank()) {
+                                stringResource(R.string.lyrics_ai_unset)
+                            } else {
+                                "••••••••"
+                            },
+                            enabled = enabled,
+                            onClick = { aiEditField = "key" },
+                        )
+                        ArrowPreference(
+                            title = stringResource(R.string.lyrics_ai_model),
+                            summary = module.aiSegModel.ifBlank {
+                                stringResource(R.string.lyrics_ai_unset)
+                            },
+                            enabled = enabled,
+                            onClick = { aiEditField = "model" },
+                        )
+                        ArrowPreference(
+                            title = stringResource(R.string.lyrics_ai_test),
+                            summary = when {
+                                aiTesting -> stringResource(R.string.lyrics_ai_testing)
+                                aiTestResult != null -> aiTestResult
+                                else -> stringResource(R.string.lyrics_ai_test_summary)
+                            },
+                            enabled = enabled && !aiTesting,
+                            onClick = {
+                                if (module.aiSegUrl.isBlank() || module.aiSegModel.isBlank()) {
+                                    Toast.makeText(
+                                        context,
+                                        R.string.lyrics_ai_need_url_model,
+                                        Toast.LENGTH_SHORT,
+                                    ).show()
+                                } else {
+                                    aiTesting = true
+                                    aiTestResult = null
+                                    val url = module.aiSegUrl
+                                    val key = module.aiSegKey
+                                    val model = module.aiSegModel
+                                    aiScope.launch {
+                                        val (ok, detail) = withContext(Dispatchers.IO) {
+                                            testAiConnection(url, key, model)
+                                        }
+                                        aiTesting = false
+                                        aiTestResult = context.getString(
+                                            if (ok) R.string.lyrics_ai_test_ok
+                                            else R.string.lyrics_ai_test_failed,
+                                            detail,
+                                        )
+                                        Toast.makeText(
+                                            context,
+                                            aiTestResult,
+                                            Toast.LENGTH_LONG,
+                                        ).show()
+                                    }
+                                }
+                            },
+                        )
+                        ArrowPreference(
+                            title = stringResource(R.string.lyrics_ai_fetch_models),
+                            summary = if (aiFetching) {
+                                stringResource(R.string.lyrics_ai_fetching)
+                            } else {
+                                stringResource(R.string.lyrics_ai_fetch_models_summary)
+                            },
+                            enabled = enabled && !aiFetching,
+                            onClick = {
+                                if (module.aiSegUrl.isBlank()) {
+                                    Toast.makeText(
+                                        context,
+                                        R.string.lyrics_ai_need_url,
+                                        Toast.LENGTH_SHORT,
+                                    ).show()
+                                } else {
+                                    aiFetching = true
+                                    val url = module.aiSegUrl
+                                    val key = module.aiSegKey
+                                    aiScope.launch {
+                                        val models = withContext(Dispatchers.IO) {
+                                            fetchAiModels(url, key)
+                                        }
+                                        aiFetching = false
+                                        when {
+                                            models == null -> Toast.makeText(
+                                                context,
+                                                R.string.lyrics_ai_fetch_failed,
+                                                Toast.LENGTH_SHORT,
+                                            ).show()
+                                            models.isEmpty() -> Toast.makeText(
+                                                context,
+                                                R.string.lyrics_ai_fetch_empty,
+                                                Toast.LENGTH_SHORT,
+                                            ).show()
+                                            else -> aiModels = models
+                                        }
+                                    }
+                                }
+                            },
+                        )
+                        ArrowPreference(
+                            title = stringResource(R.string.lyrics_ai_clear),
+                            summary = stringResource(R.string.lyrics_ai_clear_summary),
+                            enabled = enabled,
+                            onClick = { ModuleBridge.clearAiSegCache(context) },
+                        )
+                    }
+                }
+            }
+        }
+        AiSegTextDialog(
+            show = aiEditField == "url",
+            title = stringResource(R.string.lyrics_ai_url),
+            hint = "https://api.deepseek.com/v1",
+            initial = module.aiSegUrl,
+            onDismiss = { aiEditField = null },
+            onSave = {
+                aiProviderOverride = null
+                onChange(module.copy(aiSegUrl = it))
+                ModuleBridge.setAiSegUrl(context, it)
+            },
+        )
+        AiSegTextDialog(
+            show = aiEditField == "key",
+            title = stringResource(R.string.lyrics_ai_key),
+            hint = "sk-…",
+            initial = module.aiSegKey,
+            onDismiss = { aiEditField = null },
+            onSave = {
+                onChange(module.copy(aiSegKey = it))
+                ModuleBridge.setAiSegKey(context, it)
+            },
+        )
+        AiSegTextDialog(
+            show = aiEditField == "model",
+            title = stringResource(R.string.lyrics_ai_model),
+            hint = "deepseek-chat",
+            initial = module.aiSegModel,
+            onDismiss = { aiEditField = null },
+            onSave = {
+                onChange(module.copy(aiSegModel = it))
+                ModuleBridge.setAiSegModel(context, it)
+            },
+        )
+        AppDialog(
+            show = aiModels != null,
+            title = stringResource(R.string.lyrics_ai_fetch_models),
+            onDismissRequest = { aiModels = null },
+        ) {
+            Column(
+                modifier = Modifier
+                    .heightIn(max = 420.dp)
+                    .verticalScroll(rememberScrollState()),
+            ) {
+                aiModels.orEmpty().forEach { model ->
+                    MiuixText(
+                        text = model,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                onChange(module.copy(aiSegModel = model))
+                                ModuleBridge.setAiSegModel(context, model)
+                                aiModels = null
+                            }
+                            .padding(vertical = 12.dp, horizontal = 4.dp),
+                    )
+                }
             }
         }
         // The cover's clock in the AOD, not the words: outside the fold, it follows the cover

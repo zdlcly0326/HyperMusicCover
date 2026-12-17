@@ -131,6 +131,55 @@ public final class Http {
         }
     }
 
+    /**
+     * A JSON POST with its own timeouts, for the AI segmentation endpoint: a model takes
+     * seconds a catalogue never does, so request()'s 4s/6s would cut it off. The URL and
+     * the headers are never logged - one of them carries the user's API key - only the
+     * tag, the status and how long it took, as the other requests log.
+     */
+    public static Raw postJson(String url, String tag, String postBody,
+                               int connectTimeoutMs, int readTimeoutMs, String... headers) {
+        long started = android.os.SystemClock.uptimeMillis();
+        HttpURLConnection conn = null;
+        try {
+            conn = (HttpURLConnection) new URL(url).openConnection();
+            conn.setConnectTimeout(connectTimeoutMs);
+            conn.setReadTimeout(readTimeoutMs);
+            conn.setRequestProperty("User-Agent", "HyperMusicCover");
+            conn.setRequestProperty("Content-Type", "application/json");
+            for (int i = 0; i + 1 < headers.length; i += 2) {
+                conn.setRequestProperty(headers[i], headers[i + 1]);
+            }
+            byte[] b = postBody.getBytes("UTF-8");
+            conn.setRequestMethod("POST");
+            conn.setDoOutput(true);
+            conn.setFixedLengthStreamingMode(b.length);
+            java.io.OutputStream os = conn.getOutputStream();
+            os.write(b);
+            os.close();
+            int code = conn.getResponseCode();
+            if (code != 200) {
+                Xp.log("[" + tag + "] HTTP " + code + " in "
+                        + (android.os.SystemClock.uptimeMillis() - started) + "ms");
+                conn.disconnect();
+                return new Raw(null, code);
+            }
+            return new Raw(bytes(conn.getInputStream()), 200);
+        } catch (Throwable t) {
+            // The exception's text can carry the URL; its class is enough here.
+            Xp.w("[" + tag + "] request failed after "
+                    + (android.os.SystemClock.uptimeMillis() - started) + "ms: "
+                    + t.getClass().getSimpleName());
+            if (conn != null) {
+                try {
+                    conn.disconnect();
+                } catch (Throwable ignored) {
+                }
+            }
+            return new Raw(null, 0);
+        }
+    }
+
     /** request()'s answer: the bytes as they came, and the status. */
     public static final class Raw {
         public final byte[] body;

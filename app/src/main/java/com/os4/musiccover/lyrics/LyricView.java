@@ -260,8 +260,8 @@ final class LyricView extends View {
     private int mainDim = -1, mainLit = -1, bgDim = -1, bgLit = -1, transDim = -1;
     private volatile int blurGeneration;
     private final Matrix gradMatrix = new Matrix();
-    private final LinearGradient[] grads = new LinearGradient[3];
-    private final long[] gradHi = {-1L, -1L, -1L}, gradLo = {-1L, -1L, -1L};
+    private final LinearGradient[] grads = new LinearGradient[4];
+    private final long[] gradHi = {-1L, -1L, -1L, -1L}, gradLo = {-1L, -1L, -1L, -1L};
     /** The row being drawn: where its gradient crosses (NaN = no gradient) and its two levels. */
     private float rowAt = Float.NaN, rowFeather, rowSungA, rowUnsungA;
 
@@ -2339,6 +2339,98 @@ final class LyricView extends View {
         return official;
     }
 
+    // ------------------------------------------------------------------ AI colouring
+
+    /**
+     * The AI colouring mode changed (fork addition): the sharp paths read the mode as
+     * they draw and are instant, but the blurred pictures have the old mode baked in.
+     */
+    void aiColoursChanged() {
+        blurGeneration++;
+        blurBmp = new Bitmap[lines.size()][BLUR_MAX_ROWS];
+        blurPending.clear();
+        invalidate();
+        kick();
+    }
+
+    /** The AI colouring mode in force, or -1 when the feature is off. */
+    private static int aiMode() {
+        return Settings.AI_SEG.on() ? Settings.AI_SEG_MODE.get() : -1;
+    }
+
+    /** A colour darkened toward the unsung level, for the not-yet-sung half of a sweep. */
+    private static int aiDim(int argb) {
+        int r = (int) (((argb >> 16) & 0xff) * 0.55f);
+        int g = (int) (((argb >> 8) & 0xff) * 0.55f);
+        int b = (int) ((argb & 0xff) * 0.55f);
+        return 0xff000000 | (r << 16) | (g << 8) | b;
+    }
+
+    /**
+     * A line's whole-line AI ink at one brightness, or Long.MIN_VALUE for the ordinary
+     * ink: mode 1 is the line's emotion colour, mode 2 blends the song's primary toward
+     * its accent as the line lights. Modes 0 and 3 colour words, not lines.
+     */
+    private long aiLineInk(LyricLine l, float alpha, float whiteness) {
+        int mode = aiMode();
+        LyricAppearance a = appearance == null ? LyricAppearance.DEFAULT : appearance;
+        float op = alpha * a.mainOpacity;
+        if (mode == 1 && l.aiColor != 0) {
+            return blendInk(aiDim(l.aiColor), l.aiColor, whiteness, op, 1f);
+        }
+        if (mode == 2 && l.aiPrimary != 0) {
+            int high = l.aiAccent != 0 ? l.aiAccent : l.aiPrimary;
+            return blendInk(aiDim(l.aiPrimary), high, whiteness, op, 1f);
+        }
+        return Long.MIN_VALUE;
+    }
+
+    /**
+     * A colour raised to a minimum HSV value, hue and saturation kept. The model
+     * sometimes returns a dark mustard or brown for a keyword, which disappears
+     * on a grey cover; the floor keeps every keyword readable.
+     */
+    private static int aiBrighten(int argb, float minValue) {
+        if (argb == 0) return 0;
+        float[] hsv = new float[3];
+        android.graphics.Color.colorToHSV(argb, hsv);
+        if (hsv[2] >= minValue) return argb;
+        hsv[2] = minValue;
+        return android.graphics.Color.HSVToColor(hsv);
+    }
+
+    /** One keyword segment's own colour, or the song accent when it has none. */
+    private static int aiKeywordColor(LyricLine l, int k) {
+        if (l.aiKeywordColor != null && k < l.aiKeywordColor.length
+                && l.aiKeywordColor[k] != 0) {
+            return aiBrighten(l.aiKeywordColor[k], 0.85f);
+        }
+        return aiBrighten(l.aiAccent, 0.85f);
+    }
+
+    /**
+     * A keyword colour at its unsung level. Dimming by aiDim alone, on top of the
+     * unsung alpha, made dark keywords unreadable, so the dimmed colour keeps a
+     * lower brightness floor of its own.
+     */
+    private static int aiKeywordDim(int keywordColor) {
+        return aiBrighten(aiDim(keywordColor), 0.62f);
+    }
+
+    /** Colour of the keyword segment covering [cs, ce), or 0 when none does. */
+    private static int aiKeywordColorAt(LyricLine l, int cs, int ce) {
+        if (l.aiSegEnds == null || l.aiKeyword == null) return 0;
+        int from = 0;
+        for (int k = 0; k < l.aiSegEnds.length; k++) {
+            if (k < l.aiKeyword.length && l.aiKeyword[k]
+                    && cs < l.aiSegEnds[k] && ce > from) {
+                return aiKeywordColor(l, k);
+            }
+            from = l.aiSegEnds[k];
+        }
+        return 0;
+    }
+
     private long ink(float alpha, float whiteness) {
         return ink(alpha, whiteness, false);
     }
@@ -2478,7 +2570,36 @@ final class LyricView extends View {
                     .setIncludePad(false)
                     .setBreakStrategy(android.graphics.text.LineBreaker.BREAK_STRATEGY_BALANCED)
                     .build();
+            // The AI colouring at its unsung level, baked like the ordinary dim ink:
+            // mode 1 the line's colour, mode 2 the palette's primary, mode 0 the
+            // keywords in accent over the base. A mode switch drops these pictures
+            // (aiColoursChanged), so they never show the previous mode.
+            int mode = aiMode();
+            int baseColor = p.getColor();
+            if (mode == 1 && l.aiColor != 0) p.setColor(aiDim(l.aiColor));
+            else if (mode == 2 && l.aiPrimary != 0) p.setColor(aiDim(l.aiPrimary));
             lay.draw(c);
+            if (mode == 0 && l.aiSegEnds != null) {
+                float[] xs = charXOf(lay, l);
+                int from = 0;
+                for (int k = 0; k < l.aiSegEnds.length; k++) {
+                    int segFrom = from, segTo = l.aiSegEnds[k];
+                    from = segTo;
+                    if (l.aiKeyword == null || k >= l.aiKeyword.length
+                            || !l.aiKeyword[k] || aiKeywordColor(l, k) == 0) {
+                        continue;
+                    }
+                    p.setColor(aiKeywordDim(aiKeywordColor(l, k)));
+                    for (int r = 0; r < lay.getLineCount(); r++) {
+                        int rs = lay.getLineStart(r), re = lay.getLineEnd(r);
+                        int cs = Math.max(segFrom, rs), ce = Math.min(segTo, re);
+                        if (ce <= cs) continue;
+                        c.drawTextRun(l.text, cs, ce, rs, re, xs[cs],
+                                lay.getLineBaseline(r), false, p);
+                    }
+                }
+            }
+            p.setColor(baseColor);
             float below = lay.getHeight();
             for (LyricLine bg : l.backgrounds()) {
                 bp.setShader(null);
@@ -2588,9 +2709,15 @@ final class LyricView extends View {
     private void drawStatic(Canvas c, int i, float a, float whiteness) {
         // Each layout's own paint: it draws with the copy it was laid out with, not the view's.
         StaticLayout lay = main[i];
-        lay.getPaint().setColor(ink(a, whiteness));
+        LyricLine l = lines.get(i);
+        long ai = aiLineInk(l, a, whiteness);
+        lay.getPaint().setColor(ai != Long.MIN_VALUE ? ai : ink(a, whiteness));
         lay.draw(c);
         lay.getPaint().setColor(0xFFFFFFFF);
+        // Mode 0: the keyword segments over the base, in the song's accent.
+        if (aiMode() == 0 && l.aiSegEnds != null) {
+            drawAiKeywords(c, i, l, lay, a, whiteness);
+        }
         float below = lay.getHeight();
         for (StaticLayout b : bgLay[i]) {
             int save = c.save();
@@ -2602,6 +2729,31 @@ final class LyricView extends View {
             below += lyricGap(BG_GAP_DP) + b.getHeight();
         }
         drawTranslation(c, i, a);
+    }
+
+    /** Mode 0's keyword segments, drawn over a sharp line, each in its own colour. */
+    private void drawAiKeywords(Canvas c, int i, LyricLine l, StaticLayout lay,
+                                float a, float whiteness) {
+        LyricAppearance ap = appearance == null ? LyricAppearance.DEFAULT : appearance;
+        TextPaint p = lay.getPaint();
+        float[] xs = charXFor(i, lay, l, charX);
+        int from = 0;
+        for (int k = 0; k < l.aiSegEnds.length; k++) {
+            int segFrom = from, segTo = l.aiSegEnds[k];
+            from = segTo;
+            if (l.aiKeyword == null || k >= l.aiKeyword.length || !l.aiKeyword[k]) continue;
+            int kc = aiKeywordColor(l, k);
+            if (kc == 0) continue;
+            p.setColor(blendInk(aiKeywordDim(kc), kc, whiteness, a * ap.mainOpacity, 1f));
+            for (int r = 0; r < lay.getLineCount(); r++) {
+                int rs = lay.getLineStart(r), re = lay.getLineEnd(r);
+                int cs = Math.max(segFrom, rs), ce = Math.min(segTo, re);
+                if (ce <= cs) continue;
+                c.drawTextRun(l.text, cs, ce, rs, re, xs[cs], lay.getLineBaseline(r),
+                        false, p);
+            }
+        }
+        p.setColor(0xFFFFFFFF);
     }
 
     /** How far down the translation starts: under the line and its background vocal. */
@@ -2656,9 +2808,14 @@ final class LyricView extends View {
             // Here only for its background vocal's words: the line itself is lit whole while it
             // is sung, as drawLine draws any line-timed one.
             float w = lit[i];
-            lay.getPaint().setColor(ink(a * (INACTIVE + (1f - INACTIVE) * w), w));
+            float alpha = a * (INACTIVE + (1f - INACTIVE) * w);
+            long ai = aiLineInk(l, alpha, w);
+            lay.getPaint().setColor(ai != Long.MIN_VALUE ? ai : ink(alpha, w));
             lay.draw(c);
             lay.getPaint().setColor(0xFFFFFFFF);
+            if (aiMode() == 0 && l.aiSegEnds != null) {
+                drawAiKeywords(c, i, l, lay, alpha, w);
+            }
         }
         float below = lay.getHeight();
         LyricLine[] backing = l.backgrounds();
@@ -2702,14 +2859,24 @@ final class LyricView extends View {
         float sung = l.sungChars(ms);
         boolean backing = gradSlot == 1;
         float feather = FEATHER_EM * p.getTextSize();
+        // Modes 1 and 2 recolour the whole sweep; mode 0 recolours keyword runs inside
+        // drawSyllables and leaves these two alone. Backing vocals keep their own ink.
+        long sungInk = ink(sungA, e, backing);
+        long unsungInk = ink(unsungA, 0f, backing);
+        if (!backing) {
+            long aiSung = aiLineInk(l, sungA, e);
+            long aiUnsung = aiLineInk(l, unsungA, 0f);
+            if (aiSung != Long.MIN_VALUE) sungInk = aiSung;
+            if (aiUnsung != Long.MIN_VALUE) unsungInk = aiUnsung;
+        }
         int rows = lay.getLineCount();
         for (int r = 0; r < rows; r++) {
             int rs = lay.getLineStart(r), re = lay.getLineEnd(r);
             rowAt = Float.NaN;
             if (sung >= re) {
-                p.setColor(ink(sungA, e, backing));
+                p.setColor(sungInk);
             } else if (sung <= rs) {
-                p.setColor(ink(unsungA, 0f, backing));
+                p.setColor(unsungInk);
             } else {
                 int ch = (int) sung;
                 float f = sung - ch;
@@ -2717,8 +2884,7 @@ final class LyricView extends View {
                 float xb = ch + 1 < re ? xs[ch + 1] : lay.getLineRight(r);
                 p.setColor(0xFFFFFFFF);
                 rowAt = xa + (xb - xa) * f;
-                p.setShader(gradient(ink(sungA, e, backing), ink(unsungA, 0f, backing), rowAt, feather,
-                        gradSlot));
+                p.setShader(gradient(sungInk, unsungInk, rowAt, feather, gradSlot));
             }
             rowFeather = feather;
             rowSungA = sungA;
@@ -2755,6 +2921,35 @@ final class LyricView extends View {
                 glow *= e;
             }
             float x0 = xs[cs];
+            // Mode 0: a keyword syllable takes the accent, swept at the same crossing as
+            // the row around it. The glow path below recolours over this when it runs.
+            int keywordColor = glowOn && aiMode() == 0 ? aiKeywordColorAt(l, cs, ce) : 0;
+            boolean keyword = keywordColor != 0;
+            Shader savedShader = null;
+            long savedColor = 0;
+            LyricAppearance ap = appearance == null ? LyricAppearance.DEFAULT : appearance;
+            long keywordHi = 0, keywordLo = 0;
+            if (keyword) {
+                long hi = blendInk(aiKeywordDim(keywordColor), keywordColor, e,
+                        rowSungA * ap.mainOpacity, 1f);
+                long lo = blendInk(aiKeywordDim(keywordColor), aiKeywordDim(keywordColor), 0f,
+                        rowUnsungA * ap.mainOpacity, 1f);
+                keywordHi = hi;
+                keywordLo = lo;
+                savedShader = p.getShader();
+                savedColor = p.getColorLong();
+                float sung = l.sungChars(ms);
+                if (sung >= ce) {
+                    p.setShader(null);
+                    p.setColor(hi);
+                } else if (sung <= cs) {
+                    p.setShader(null);
+                    p.setColor(lo);
+                } else if (!Float.isNaN(rowAt)) {
+                    p.setColor(0xFFFFFFFF);
+                    p.setShader(gradient(hi, lo, rowAt, rowFeather, 3));
+                }
+            }
             if (glow > 0.01f) {
                 float x1 = ce < re ? xs[ce] : lay.getLineRight(r);
                 int save = c.save();
@@ -2767,7 +2962,11 @@ final class LyricView extends View {
                     for (int layer = 0; layer < LyricGlow.LAYERS; layer++) {
                         float weight = LyricGlow.weight(glow, layer);
                         if (weight <= 0f) continue;
-                        glowPaint.setColor(white(GLOW_ALPHA * glow * weight, g));
+                        // A keyword's halo takes its own colour, not white.
+                        glowPaint.setColor(keyword
+                                ? blendInk(keywordColor, keywordColor, 1f,
+                                        GLOW_ALPHA * glow * weight * ap.mainOpacity, g)
+                                : white(GLOW_ALPHA * glow * weight, g));
                         c.drawBitmap(halo.layers[layer], halo.left, baseline - lift + halo.top, glowPaint);
                     }
                 }
@@ -2776,13 +2975,19 @@ final class LyricView extends View {
                 Shader rowShader = p.getShader();
                 long rowColor = p.getColorLong();
                 if (g > 1.001f) {
+                    // A keyword keeps its own colour through the glow, sung and
+                    // unsung alike; only an ordinary syllable goes white.
+                    long glowHi = keyword
+                            ? blendInk(aiKeywordDim(keywordColor), keywordColor, e,
+                                    rowSungA * ap.mainOpacity, g)
+                            : white(rowSungA, g);
+                    long glowLo = keyword ? keywordLo : ink(rowUnsungA, 0f);
                     if (Float.isNaN(rowAt)) {
                         if (rowShader == null && l.sungChars(ms) >= ce) {
-                            p.setColor(white(rowSungA, g));
+                            p.setColor(glowHi);
                         }
                     } else {
-                        p.setShader(gradient(white(rowSungA, g), ink(rowUnsungA, 0f), rowAt,
-                                rowFeather, 2));
+                        p.setShader(gradient(glowHi, glowLo, rowAt, rowFeather, 2));
                     }
                 }
                 c.drawTextRun(l.text, cs, ce, rs, re, x0, baseline - lift, false, p);
@@ -2791,6 +2996,10 @@ final class LyricView extends View {
                 c.restoreToCount(save);
             } else {
                 c.drawTextRun(l.text, cs, ce, rs, re, x0, baseline - lift, false, p);
+            }
+            if (keyword) {
+                p.setShader(savedShader);
+                p.setColor(savedColor);
             }
         }
     }
